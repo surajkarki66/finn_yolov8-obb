@@ -46,7 +46,8 @@ The FINN scripts need additional tooling that is **not** in `requirements.txt`:
 
 | Step | Requires |
 |------|----------|
-| Compilation (`finn_scripts/compilation/`) | A FINN+ or FINN dev installation with Vivado/Vitis |
+| Compilation, FINN+ flow (`finn_scripts/compilation/FINN+/`) | **This [FINN+ fork](https://github.com/surajkarki66/finn-plus)** with Vivado/Vitis (upstream FINN is not supported for this flow) |
+| Compilation, FINN dev flow (`finn_scripts/compilation/FINN_DEV/`) | A [FINN](https://github.com/Xilinx/finn) `dev` installation with Vivado/Vitis |
 | FPGA inference / evaluation (`finn_scripts/inference/`, `finn_scripts/evaluation/`) | Xilinx XRT with the `pyxrt` Python bindings on the Alveo host, plus `pip install bitstring` |
 
 ---
@@ -176,6 +177,8 @@ Two build flows are provided, both take the `exported.onnx` from `export.py` and
 
 ### FINN+ (`finn_scripts/compilation/FINN+/`)
 
+> **Requires FINN+ from [github.com/surajkarki66/finn-plus](https://github.com/surajkarki66/finn-plus).** It uses the `finn build` CLI from the FINN+ fork, and the custom steps in this folder depend on that fork.
+
 ```bash
 cd finn_scripts/compilation/FINN+
 cp /path/to/exported.onnx .
@@ -239,5 +242,5 @@ python eval_fpga.py --raw-dir raw_outputs --scale-dir . --data path/to/data.yaml
 
 - **[Ultralytics](https://github.com/ultralytics/ultralytics)**: YOLOv8 architecture, OBB format and reference implementation.
 - **[Brevitas](https://github.com/Xilinx/brevitas)**: quantization-aware training and QONNX export.
-- **[FINN](https://github.com/Xilinx/finn)**: dataflow compiler for the FPGA accelerator.
+- **[FINN](https://github.com/Xilinx/finn)** and **[FINN+](https://github.com/surajkarki66/finn-plus)**: dataflow compilers for the FPGA accelerator.
 - **[yolo_finn](https://github.com/mdanilow/yolo_finn)**: reference for FINN-oriented YOLO quantization and export.
