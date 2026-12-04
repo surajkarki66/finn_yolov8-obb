@@ -2,12 +2,10 @@
 """
 Export quantized YOLOv8-OBB to QONNX for FINN compilation.
 Uses forward_split for QuantC2f and finn_export for the head.
-Default: 6 outputs (P3, P4, P5, angle_P3, angle_P4, angle_P5); angle = raw logits for FINN.
-Use --angle-legacy for previous format: 4 outputs (P3, P4, P5, angle) with sigmoid+reshape in graph.
+Output: 6 tensors (P3, P4, P5, angle_P3, angle_P4, angle_P5); angle = raw logits for FINN.
 
 Usage:
-  python export.py --weights runs/obb/quant8w8a/best.pt --cfg configs/quantyolov8_obb_8w8a_common_act.yaml --data obb_data/data.yaml --input_shape 640 640
-  python export.py ... --angle-legacy   # 4 outputs (single angle)
+  python export.py --weights runs/yolov8-obb-quant-4w4a/train/best.pt --cfg configs/models/quant/quantyolov8_obb_4w4a_common_act.yaml --nc 1 --input_shape 416 416
   python export.py ... --load_ema --output exported_obb.onnx
 """
 
@@ -39,7 +37,6 @@ def main():
     p.add_argument("--nc", type=str, required=True, help="Number of classes")
     p.add_argument("--input_shape", nargs=2, type=int, required=True, help="Input shape H W (e.g. 640 640)")
     p.add_argument("--load_ema", action="store_true", help="Load EMA weights from checkpoint")
-    p.add_argument("--angle-legacy", action="store_true", help="Use previous angle format: 4 outputs (P3, P4, P5, angle) with sigmoid+reshape in graph. Default: 6 outputs (raw angle per scale, FINN-friendly)")
     p.add_argument("--output", type=str, default="", help="Output ONNX path (default: same dir as weights file, exported.onnx)")
     args = p.parse_args()
 
@@ -73,7 +70,6 @@ def main():
             m.forward = m.forward_split
         if isinstance(m, QuantOBB):
             m.finn_export = True
-            m.finn_export_angle_raw = not args.angle_legacy
 
     out_path = args.output
     if not out_path:
@@ -93,8 +89,7 @@ def main():
     qonnx_model = cleanup_model(qonnx_model)
     qonnx_model.save(out_path)
 
-    out_desc = "4 outputs (P3, P4, P5, angle)" if args.angle_legacy else "6 outputs (P3, P4, P5, angle_P3, angle_P4, angle_P5; angle = raw logits)"
-    print("Exported QONNX (OBB, " + out_desc + "):", out_path)
+    print("Exported QONNX (OBB, 6 outputs: P3, P4, P5, angle_P3, angle_P4, angle_P5; angle = raw logits):", out_path)
 
 
 if __name__ == "__main__":

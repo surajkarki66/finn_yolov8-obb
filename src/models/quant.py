@@ -189,7 +189,6 @@ class QuantOBB(nn.Module):
     """Quantized OBB head: box (cv2), class (cv3), angle (cv4); same forward contract as OBB for v8OBBLoss."""
 
     finn_export = False
-    finn_export_angle_raw = True
     dynamic = False
     shape = None
     anchors = torch.empty(0)
@@ -264,9 +263,8 @@ class QuantOBB(nn.Module):
         if self.training:
             return x, angle
         if self.finn_export:
-            if self.finn_export_angle_raw:
-                return (x[0], x[1], x[2], angle_raw[0], angle_raw[1], angle_raw[2])
-            return (x[0], x[1], x[2], angle)
+            # 6 outputs for FINN: box/cls per scale + raw angle logits per scale
+            return (x[0], x[1], x[2], angle_raw[0], angle_raw[1], angle_raw[2])
         shape = x[0].shape
         x_cat = torch.cat([xi.view(shape[0], self.no, -1) for xi in x], 2)
         if self.dynamic or self.shape != shape:

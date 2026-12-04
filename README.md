@@ -165,9 +165,8 @@ python export.py --weights runs/yolov8-obb-quant-4w4a/train/best.pt \
 | `--input_shape H W` | Input size *(required)*, e.g. `416 416`. |
 | `--load_ema` | Export the EMA weights from the checkpoint. |
 | `--output` | Output path. Default: `exported.onnx` next to the weights file. |
-| `--angle-legacy` | Old 4-output format (P3, P4, P5, angle with sigmoid in graph). Not used by the FINN scripts. |
 
-By default the graph has **6 outputs**: box and raw angle logits for each of P3, P4, P5.
+The exported graph has **6 outputs**: box and raw angle logits for each of P3, P4, P5.
 
 ---
 

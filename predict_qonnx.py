@@ -165,7 +165,7 @@ def run_qonnx_inference(
     if len(ordered) != 6:
         raise ValueError(
             f"Expected 6 outputs (P3, P4, P5, angle_P3, angle_P4, angle_P5); got {len(ordered)}. "
-            "Check export used default 6-output format (no --angle-legacy)."
+            "Re-export the model with the current export.py."
         )
 
     box_outputs = [ordered[i][1] for i in range(3)]
@@ -243,7 +243,7 @@ def main():
         if len(angle_outputs) != 3 or len(box_outputs) != 3:
             raise ValueError(
                 f"Expected 3 box and 3 angle outputs; got {len(box_outputs)} and {len(angle_outputs)}. "
-                "Use the default 6-output export (no --angle-legacy)."
+                "Re-export the model with the current export.py."
             )
 
         pred = qonnx_outputs_to_prediction(
