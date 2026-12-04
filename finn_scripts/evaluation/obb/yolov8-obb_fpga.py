@@ -7,8 +7,8 @@ import cv2
 import numpy as np
 import pyxrt
 
-from finn_scripts.evaluation.obb.qonnx.core.datatype import DataType
-from finn_scripts.evaluation.obb.finn.util.data_packing import (
+from qonnx.core.datatype import DataType
+from finn.util.data_packing import (
     finnpy_to_packed_bytearray,
     packed_bytearray_to_finnpy,
 )

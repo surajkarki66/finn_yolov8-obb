@@ -1,34 +1,61 @@
-# YOLOv8-OBB
+# YOLOv8-OBB for FINN
 
-Standalone PyTorch implementation for **YOLOv8 Oriented Bounding Box (OBB)** training, validation, inference, and quantization. It follows the same architecture and loss as Ultralytics YOLOv8-OBB but **does not depend on the ultralytics package** — all code is self-contained for full control and customization.
+Standalone PyTorch implementation of **YOLOv8 Oriented Bounding Box (OBB)** detection, with quantization-aware training (Brevitas), QONNX export, and FINN compilation / deployment scripts for AMD Alveo FPGAs.
+
+The model follows the Ultralytics YOLOv8-OBB architecture and loss but **does not depend on the `ultralytics` package**. Ultralytics pretrained OBB weights can be loaded directly.
+
+---
+
+## Contents
+
+- [Features](#features)
+- [Setup](#setup)
+- [Data](#data)
+- [Training (float)](#training-float)
+- [Quantization-aware training (QAT)](#quantization-aware-training-qat)
+- [Validation and prediction](#validation-and-prediction)
+- [Export to QONNX](#export-to-qonnx)
+- [FINN compilation](#finn-compilation)
+- [FPGA inference and evaluation](#fpga-inference-and-evaluation)
+- [Project layout](#project-layout)
+- [Acknowledgements](#acknowledgements)
 
 ---
 
 ## Features
 
-- **Training & validation** — OBB detection with v8 loss, TAL assigner, probiou, optional EMA and hyperparameter YAML.
-- **Model scales** — n / s / m / l / x via config (`scale` and `scales` in model YAML); compatible with Ultralytics pretrained OBB weights.
-- **QAT** — Quantization-aware training (Brevitas) with common activation; 8w8a and 4w4a configs; export to QONNX for FINN.
+- **Training & validation**: OBB detection with v8 loss, TAL assigner, ProbIoU, optional EMA and a hyperparameter YAML.
+- **Model scales**: n / s / m / l / x via the `scale` key in the model YAML
+- **QAT**: Brevitas quantization with common (shared) activation quantizers. Nine weight/activation bit-width configs are included.
+- **QONNX export**: FINN-friendly graph with 6 raw outputs (box and angle per scale).
+- **FINN**: build flows for FINN+ and FINN dev, PYNQ/XRT host code for inference, throughput tests and on-board mAP evaluation.
 
 ---
 
 ## Setup
 
-From the project root:
+Python dependencies (from the project root):
 
 ```bash
 pip install -r requirements.txt
 ```
 
-Requirements include: `torch`, `torchvision`, `numpy`, `opencv-python-headless`, `PyYAML`, `tqdm`, `Pillow`, `brevitas`, `qonnx`. No separate QAT requirements file; use the same `requirements.txt` for float and quant training.
+`requirements.txt` pins `torch==2.4.1`, `torchvision==0.19.1`, `numpy==1.26.4`, `brevitas==0.12.1`, `qonnx==0.4.0`, `onnxscript==0.6.2`, plus `opencv-python-headless`, `PyYAML`, `tqdm`, `Pillow` and `ruff`. The same environment is used for float training, QAT and export.
+
+The FINN scripts need additional tooling that is **not** in `requirements.txt`:
+
+| Step | Requires |
+|------|----------|
+| Compilation (`finn_scripts/compilation/`) | A FINN+ or FINN dev installation with Vivado/Vitis |
+| FPGA inference / evaluation (`finn_scripts/inference/`, `finn_scripts/evaluation/`) | Xilinx XRT with the `pyxrt` Python bindings on the Alveo host, plus `pip install bitstring` |
 
 ---
 
 ## Data
 
-- **Format**: OBB labels = one line per object: `class_id x1 y1 x2 y2 x3 y3 x4 y4` (normalized 0–1, four corners). Same as [Ultralytics OBB](https://docs.ultralytics.com/datasets/obb/).
-- **Layout**: Use `images/` and `labels/` directories; paths are defined in a single **data YAML** (see below).
-- **Details**: See [data/README.md](data/README.md) for directory layout, `data.yaml` keys, and label format.
+- **Label format**: one `.txt` per image, one object per line: `class_id x1 y1 x2 y2 x3 y3 x4 y4` (four corners, normalized to 0–1). Same as [Ultralytics OBB](https://docs.ultralytics.com/datasets/obb/).
+- **Layout**: `images/` and `labels/` directories with matching sub-folders. Paths and classes are defined in a **data YAML**.
+- **Details**: see [data/README.md](data/README.md).
 
 Example `data.yaml`:
 
@@ -42,95 +69,176 @@ names: {0: class0, 1: class1, ...}
 
 ---
 
-## Quick start
-
-### Train (float)
+## Training (float)
 
 ```bash
-python train.py --data path/to/data.yaml --epochs 100 --batch 8
+python train.py --data data/data.yaml --weights pretrained/yolov8n-obb.pt --epochs 300 --batch 64 --imgsz 416
 ```
 
-- **Config**: `--cfg configs/models/yolov8-obb.yaml` (default). Model scale is set by top-level `scale: n` in the YAML or inferred from the config filename (e.g. `yolov8n-obb.yaml` → n).
-- **Options**: `--weights`, `--imgsz`, `--device`, `--workers`, `--project`, `--name`, `--hyp`, `--freeze`, `--no-ema`, `--cos-lr`, `--no-amp`.
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--cfg` | `configs/models/yolov8-obb.yaml` | Model config. Scale is set by the top-level `scale:` key. |
+| `--data` | *(required)* | Data YAML. |
+| `--weights` | `""` | Initial weights (Ultralytics checkpoint `ckpt["model"]` or raw state dict). |
+| `--epochs` | `300` |Number of epochs |
+| `--batch` | `32` |Batch size |
+| `--imgsz` | `416` |Image size |
+| `--device` | auto | e.g. `cuda:0` or `cpu`. CUDA if available. |
+| `--workers` | `4` |Number of workers |
+| `--hyp` | `configs/hyp/hyp.yaml` | Hyperparameters (lr, loss gains, warmup, …). |
+| `--freeze` | none | Freeze first *n* layers (`10`) or listed indices (`0,1,2`). DFL is always frozen. |
+| `--no-ema` | off | Disable EMA. |
+| `--fresh-ema` | off | Do not load EMA from the checkpoint. Start EMA from the current model. |
+| `--train-quant-scales` | off | QAT only: train activation quantizer scales. |
+| `--project` / `--name` | `runs/yolov8-obb` / `train` | Output goes to `<project>/<name>/` (`best.pt`, `last.pt`). |
 
-### Finetune from Ultralytics pretrained OBB weights
-
-State dicts are compatible. Download e.g. [yolov8n-obb.pt](https://github.com/ultralytics/assets/releases/download/v8.1.0/yolov8n-obb.pt) (see [pretrained/README.md](pretrained/README.md)) then:
-
-```bash
-python train.py --data your_data.yaml --weights pretrained/yolov8n-obb.pt --epochs 50 --batch 8
-```
-
-Supports both Ultralytics training checkpoint (`ckpt["model"]`) and raw state dict.
-
-### Validate
-
-```bash
-python val.py --weights runs/yolov8-obb/train/last.pt --data path/to/data.yaml
-```
-
-Computes Precision, Recall, mAP50, mAP50-95 (probiou for OBB). Options: `--cfg`, `--batch`, `--imgsz`, `--conf`, `--iou`, `--project`, `--name`, `--save-json`.
-
-### Predict
-
-```bash
-python predict.py --weights runs/yolov8-obb/train/best.pt --source path/to/images --save
-```
-
-Optional `--data path/to/data.yaml` for class names. Options: `--cfg`, `--imgsz`, `--conf`, `--iou`, `--device`.
+Pretrained Ultralytics OBB weights: see [pretrained/README.md](pretrained/README.md) (e.g. [yolov8n-obb.pt](https://github.com/ultralytics/assets/releases/download/v8.1.0/yolov8n-obb.pt)).
 
 ---
 
-## QAT (Quantization-Aware Training)
+## Quantization-aware training (QAT)
 
-Quantized YOLOv8-OBB with **common activation** (shared activation quantizers per group). Quantizer code is in the repo (`src/models/quant_common.py`); no external brevitas examples needed.
-
-### Train quantized (e.g. 8w8a)
+Use a quantized model config instead of the float one.
 
 ```bash
-python train.py --cfg configs/models/quant/quantyolov8_obb_8w8a_common_act.yaml --data path/to/data.yaml --weights runs/yolov8-obb/train/best.pt --epochs 100 --batch 8 --train-quant-scales
+python train.py --cfg configs/models/quant/quantyolov8_obb_4w4a_common_act.yaml \
+  --data data/data.yaml --weights runs/yolov8-obb/train/best.pt \
+  --epochs 300 --batch 32 --imgsz 416 --train-quant-scales --project runs/yolov8-obb-quant-4w4a
 ```
 
-- **Configs**:  
-  - `configs/models/quant/quantyolov8_obb_8w8a_common_act.yaml` — 8-bit weights and activations.  
-  - `configs/models/quant/quantyolov8_obb_4w4a_common_act.yaml` — 4-bit weights and activations.
+Starting from float weights (`--weights`) is optional but recommended.
 
-Same `val.py` and `predict.py` work with saved quant weights; use the same `--cfg` as for training.
+Available configs in `configs/models/quant/` (`quantyolov8_obb_<W>w<A>a_common_act.yaml`, W = weight bits, A = activation bits):
 
-### Export to QONNX (FINN)
+| 2w2a | 2w4a | 3w5a | 4w2a | 4w4a | 6w4a | 6w6a | 8w3a | 8w8a |
+|------|------|------|------|------|------|------|------|------|
 
-Export produces QONNX with raw outputs for FINN. Default: 6 outputs (P3, P4, P5, angle_P3, angle_P4, angle_P5); use `--angle-legacy` for 4 outputs (P3, P4, P5, angle).
+Use the same `--cfg` for `val.py`, `predict.py` and `export.py` as you used for training.
 
-```bash
-python export.py --weights runs/yolov8-obb/quant8w8a/best.pt --cfg configs/models/quant/quantyolov8_obb_8w8a_common_act.yaml --data path/to/data.yaml --input_shape 640 640
-```
-
-Options: `--load_ema`, `--output path/to/exported_obb.onnx`, `--angle-legacy`. Requires `brevitas` and `qonnx`.
+> The `nc` in the model YAML is overridden by the dataset's `nc`. You do not need to edit configs per dataset.
 
 ---
 
-## Config and project layout
+## Validation and prediction
 
-| Path | Description |
-|------|-------------|
-| `configs/models/yolov8-obb.yaml` | Float model (backbone + OBB head, scale n/s/m/l/x). |
-| `configs/models/quant/quantyolov8_obb_*_common_act.yaml` | QAT model configs (8w8a, 4w4a). |
-| `configs/hyp/hyp.yaml` | Training hyperparameters (lr, loss gains, warmup, etc.). |
-| `train.py`, `val.py`, `predict.py`, `export.py` | Entry scripts. |
-| `src/` | Core package (no ultralytics). |
-| `src/models/` | `yolo.py` (OBBModel, parse_model), `quant.py` (QuantConv, QuantC2f, QuantSPPF, QuantOBB), `quant_common.py` (common activation quantizers). |
-| `src/nn/` | `conv.py`, `block.py` (Conv, C2f, SPPF), `head.py` (OBB). |
-| `src/utils/` | `dataset.py` (OBBDataset), `loss.py` (v8OBBLoss, load_hyp), `tal.py`, `metrics.py`, `ops.py`, `torch_utils.py`. |
-| `data/` | Place for datasets and `data.yaml`; see [data/README.md](data/README.md). |
-| `pretrained/` | Optional pretrained weights; see [pretrained/README.md](pretrained/README.md). |
-| `runs/` | Training and validation outputs (e.g. `runs/yolov8-obb/train/`, `runs/yolov8-obb/val/`). |
+### PyTorch checkpoints
+
+```bash
+python val.py --weights runs/yolov8-obb/train/best.pt --cfg configs/models/yolov8-obb.yaml --data data/data.yaml --imgsz 416 --save-json
+```
+
+Reports Precision, Recall, mAP50 and mAP50-95 (ProbIoU matching). Options: `--batch` (8), `--imgsz` (416), `--conf` (0.25), `--iou` (0.45), `--project`/`--name` (`runs/yolov8-obb`/`test`), `--save-json`. For low-bit quantized models a lower `--conf` (e.g. `0.01`) usually gives a more representative mAP.
+
+```bash
+python predict.py --weights runs/yolov8-obb/train/best.pt --source path/to/images --data data/data.yaml --save
+```
+
+Options: `--cfg`, `--nc` (if not in checkpoint/data), `--imgsz` (416), `--conf`, `--iou`, `--save`, `--show`, `--project`/`--name` (`runs/yolov8-obb`/`predict`).
+
+### Exported QONNX models
+
+```bash
+python val_qonnx.py --model runs/yolov8-obb-quant-4w4a/train/exported.onnx --data data/data.yaml --imgsz 416 --split val --save-json
+python predict_qonnx.py --model runs/yolov8-obb-quant-4w4a/train/exported.onnx --source path/to/images --nc 1 --imgsz 416 --save
+```
+
+`--imgsz` must match the export `--input_shape`. Both scripts use the 6-output post-processing that the FPGA scripts also use, so they are a good reference before going to hardware.
+
+### Batch scripts
+
+`train.sh`, `test.sh` and `export.sh` hold the commands used for the experiments (HPD, DOTA, DIOR-R, Fisheye8K, PMOF, CEPDOF, HABOF, LOAF). Uncomment the line you need.
+
+---
+
+## Export to QONNX
+
+```bash
+python export.py --weights runs/yolov8-obb-quant-4w4a/train/best.pt \
+  --cfg configs/models/quant/quantyolov8_obb_4w4a_common_act.yaml --nc 1 --input_shape 416 416
+```
+
+| Option | Description |
+|--------|-------------|
+| `--weights` | Quantized checkpoint *(required)*. |
+| `--cfg` | Quant config used for training *(required)*. |
+| `--nc` | Number of classes *(required)*. |
+| `--input_shape H W` | Input size *(required)*, e.g. `416 416`. |
+| `--load_ema` | Export the EMA weights from the checkpoint. |
+| `--output` | Output path. Default: `exported.onnx` next to the weights file. |
+| `--angle-legacy` | Old 4-output format (P3, P4, P5, angle with sigmoid in graph). Not used by the FINN scripts. |
+
+By default the graph has **6 outputs**: box and raw angle logits for each of P3, P4, P5.
+
+---
+
+## FINN compilation
+
+Two build flows are provided, both take the `exported.onnx` from `export.py` and target an Alveo **U250** at 100 MHz (`synth_clk_period_ns: 10`) with `target_fps: 90`. Edit the YAML to change board, clock, FPS or output directory.
+
+### FINN+ (`finn_scripts/compilation/FINN+/`)
+
+```bash
+cd finn_scripts/compilation/FINN+
+cp /path/to/exported.onnx .
+./build_finn.sh
+```
+
+`build_finn.sh` runs `model_cleanup.py` (→ `exported_cleanup.onnx`) and then `finn build build.yaml exported_cleanup.onnx`. Custom steps (tidy-up, streamlining, HW-layer conversion, SLR floorplan) are in `custom_steps.py`.
+
+### FINN dev (`finn_scripts/compilation/FINN_DEV/`)
+
+```bash
+cd finn_scripts/compilation/FINN_DEV
+python build_finn.py --config build_config.yaml
+```
+
+Both flows produce a bitfile (`.xclbin`, the host scripts default to `finn-accel.xclbin`), estimate reports, a driver and a deployment package. The build's `dataflow_parent.onnx` is needed in the next step to extract output scales.
+
+---
+
+## FPGA inference and evaluation
+
+These scripts run on the Alveo host (XRT + `pyxrt`). Run them from inside their own folder. Each folder ships the minimal `finn`/`qonnx` helpers it needs so no full FINN install is required on the host.
+
+### 1. Extract output dequantization scales
+
+The accelerator outputs integers, the Mul/Add constants that convert them back are stripped from the dataflow graph. Extract them once per build:
+
+```bash
+python extract_output_scales.py --model path/to/dataflow_parent.onnx --out-dir .
+```
+
+This writes `mul_0..5.npy` / `add_0..5.npy`, read by the scripts below via `--scale-dir`.
+
+### 2. Single-image inference and throughput (`finn_scripts/inference/obb/`)
+
+```bash
+cd finn_scripts/inference/obb
+python yolov8_obb_inference.py --xclbin finn-accel.xclbin --source data/img.jpg --scale-dir . --nc 1 --imgsz 416 --save
+python throughput_test.py --xclbin finn-accel.xclbin --report-dir .
+```
+
+`--imgsz` must match the accelerator build. `--input-kernel` / `--output-kernels` override the xclbin kernel names if your build differs from the defaults.
+
+`finn_scripts/inference/detect/` holds the equivalent scripts for a plain (axis-aligned) YOLOv8 detection accelerator.
+
+### 3. mAP evaluation on hardware (`finn_scripts/evaluation/obb/`)
+
+Two stages: collect raw accelerator outputs on the FPGA host, then decode and score them (can run on any machine).
+
+```bash
+cd finn_scripts/evaluation/obb
+python yolov8-obb_fpga.py --xclbin finn-accel.xclbin --data-dir path/to/images/val --raw-output-dir raw_outputs
+python eval_fpga.py --raw-dir raw_outputs --scale-dir . --data path/to/data.yaml --imgsz 416 --save-json
+```
+
+`eval_fpga.py` finds labels by mirroring the image path (`images/` → `labels/`). Use `--labels-dir` to point at a flat label folder instead. Default `--conf` is `0.001` for a full mAP sweep. Results go to `runs/yolov8-obb/eval_fpga/`.
 
 ---
 
 ## Acknowledgements
 
-This project builds on and acknowledges the following work:
-
-- **[Ultralytics](https://github.com/ultralytics/ultralytics)** — YOLOv8 architecture, OBB format, and reference implementation.
-- **[Brevitas](https://github.com/Xilinx/brevitas)** — Quantization-aware training and export for QAT and QONNX/FINN.
-- **[yolo_finn](https://github.com/mdanilow/yolo_finn)** — Reference for FINN-oriented YOLO quantization and export (QAT, common activation, export flow).
+- **[Ultralytics](https://github.com/ultralytics/ultralytics)**: YOLOv8 architecture, OBB format and reference implementation.
+- **[Brevitas](https://github.com/Xilinx/brevitas)**: quantization-aware training and QONNX export.
+- **[FINN](https://github.com/Xilinx/finn)**: dataflow compiler for the FPGA accelerator.
+- **[yolo_finn](https://github.com/mdanilow/yolo_finn)**: reference for FINN-oriented YOLO quantization and export.
